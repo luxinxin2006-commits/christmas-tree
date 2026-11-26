@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Merry Christmas</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; touch-action: none; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+    canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; }
+  </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+/* =================================================================
+ * 3D 旋转圣诞树（网页版）
+ * 移植自 GitHub 项目 ZekangLi-Zico/Christmas-Tree 的 tree.py
+ * 原项目: https://github.com/ZekangLi-Zico/Christmas-Tree
+ * 本页面完全自包含：无任何外部资源引用、无网络请求、无埋点、无第三方脚本
+ * 想修改左下角文字: 在本文件中搜索 "Merry Christmas" 和 "2026" 两行 fillText 即可
+ * ================================================================= */
+(function () {
+  'use strict';
+
+  /* ---------------- 与原版 tree.py 一致的全局参数 ---------------- */
+  const TREE_POINTS   = 50000;  // 树粒子（毛茸茸效果）
+  const GROUND_POINTS = 4000;   // 地面光环
+  const STAR_POINTS   = 1200;   // 空中随场景旋转的小亮点
+  const HEART_POINTS  = 1000;   // 树顶 3D 爱心
+  const SNOW2D_POINTS = 10;     // 前景 2D 大雪花
+
+  const CAM_DIST    = 13;       // 相机前后距离
+  const CAM_HEIGHT  = 6.0;      // 相机高度
+  const PITCH       = -0.25;    // 负角度 = 俯视
+  const TREE_HEIGHT = 12.0;     // 树高
+  const TAU = Math.PI * 2;
+
+  /* ---------------- 画布与像素缓冲 ---------------- */
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W = 1600, H = 900;
+  let imgData = null, buf32 = null;
+  const flakes = [];
+
+  /* ---------------- 随机数工具 ---------------- */
+  function rand(a, b) { return a + Math.random() * (b - a); }
+  function randInt(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
+  function gauss() { return Math.sqrt(-2 * Math.log(Math.random() + 1e-12)) * Math.cos(TAU * Math.random()); }
+
+  /* ---------------- 粒子数据（生成时用普通数组，结束后转定型数组） ---------------- */
+  const X = [], Y = [], Z = [], R = [], G = [], B = [];
+  function pushPoint(x, y, z, r, g, b) {
+    X.push(x); Y.push(y); Z.push(z);
+    R.push(r); G.push(g); B.push(b);
+  }
+
+  /* ==================== 生成圣诞树 ==================== */
+  function genTree() {
+    const spiralN = Math.floor(TREE_POINTS * 0.7);  // 70% 螺旋灯带，其余填充
+    for (let k = 0; k < spiralN; k++) {
+      const u = Math.random();
+      const h = Math.pow(u, 1.6);          // 高度分布偏向下半部分
+      const y = TREE_HEIGHT * h + 0.2;
+
+      let baseR = Math.pow(1 - h, 1.1) * 3.2;
+      const wave = Math.max(0, Math.sin((h * 5.8 + 0.15) * TAU));
+      baseR *= 1.0 + 0.65 * wave;          // 正弦做出树枝层次
+
+      const t = u * 9 * TAU;               // 9 圈螺旋
+      const angle = t + rand(-0.22, 0.22);
+      const r = baseR * rand(0.85, 1.08);
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+
+      const midBoost = Math.max(0.15, 1 - Math.abs(h - 0.55) * 1.5);  // 中段更亮
+      let g = 155 + Math.round(90 * midBoost) + randInt(-15, 20);
+      let b = 185 + Math.round(70 * midBoost) + randInt(-15, 35);
+      g = Math.min(255, g); b = Math.min(255, b);
+      let cr = 255, cg = g, cb = b;
+      if (Math.random() < 0.08) {          // 点缀更亮的小灯
+        cr = 255; cg = 255 - randInt(0, 35); cb = 230 + randInt(0, 25);
+      }
+      pushPoint(x, y, z, cr, cg, cb);
+    }
+    const fillN = TREE_POINTS - spiralN;   // 30% 随机填充
+    for (let k = 0; k < fillN; k++) {
+      const h = Math.pow(Math.random(), 1.9);
+      const y = TREE_HEIGHT * h + 0.2 + rand(-0.08, 0.08);
+      let baseR = Math.pow(1 - h, 1.1) * 4.3;
+      const wave = Math.max(0, Math.sin((h * 5.8 + 0.15) * TAU));
+      baseR *= 1.0 + 0.65 * wave;
+      const r = baseR * Math.sqrt(Math.random());
+      const angle = Math.random() * TAU;
+      const x = Math.cos(angle) * r + rand(-0.08, 0.08);
+      const z = Math.sin(angle) * r + rand(-0.08, 0.08);
+      const g = randInt(165, 225), b = randInt(190, 250);
+      pushPoint(x, y, z, 255, g, b);
+    }
+  }
+
+  /* ==================== 地面光环（法阵盘子） ==================== */
+  function genGround() {
+    const rings = [4.6, 6.0, 7.4, 8.8, 10.2, 11.4];
+    for (let k = 0; k < GROUND_POINTS; k++) {
+      const ring = rings[randInt(0, rings.length - 1)];
+      const r = ring + gauss() * 0.3;
+      const th = Math.random() * TAU;
+      const c = Math.random() < 0.15 ? randInt(235, 255) : randInt(190, 235);
+      pushPoint(Math.cos(th) * r, -0.25, Math.sin(th) * r, c, c, 255);
+    }
+  }
+
+  /* ==================== 空中 3D 小亮点 ==================== */
+  function genStars() {
+    for (let k = 0; k < STAR_POINTS; k++) {
+      const x = rand(-18, 18), z = rand(-18, 18), y = rand(3, 18);
+      const base = randInt(215, 255);
+      pushPoint(x, y, z, base, base, 255);
+    }
+  }
+
+  /* ==================== 树顶 3D 爱心 ==================== */
+  function genHeart() {
+    // 2D 心形隐式方程 (x²+y²-1)³ - x²y³ <= 0，再加一点 z 厚度
+    const scale = 0.9;
+    const topY = TREE_HEIGHT + 0.05;
+    let count = 0;
+    while (count < HEART_POINTS) {
+      const x = rand(-1.3, 1.3), y = rand(-1.4, 1.4);
+      const f = Math.pow(x * x + y * y - 1.0, 3) - x * x * Math.pow(y, 3);
+      if (f <= 0.0) {
+        const wx = x * scale * 0.8;
+        const wy = topY + (y + 1.0) * scale * 0.5;
+        const wz = rand(-0.18, 0.18);
+        const dist = Math.hypot(x, y);
+        const factor = Math.max(0.35, 1.15 - 0.5 * dist);
+        let g = Math.round(130 * factor + 80);
+        let b = Math.round(190 * factor + 70);
+        g = Math.max(120, Math.min(255, g));
+        b = Math.max(120, Math.min(255, b));
+        pushPoint(wx, wy, wz, 255, g, b);
+        count++;
+      }
+    }
+  }
+
+  /* ==================== 定型数组打包 ==================== */
+  let N = 0, pX, pY, pZ, colA;
+  let sxA, syA, sizA, depA, depU32, order, tmpOrder;
+
+  function packPoints() {
+    N = X.length;
+    pX = Float32Array.from(X); pY = Float32Array.from(Y); pZ = Float32Array.from(Z);
+    colA = new Uint32Array(N);
+    for (let i = 0; i < N; i++) {
+      colA[i] = (0xFF000000 | (B[i] << 16) | (G[i] << 8) | R[i]) >>> 0;  // AABBGGRR 小端打包
+    }
+    X.length = Y.length = Z.length = R.length = G.length = B.length = 0;
+    sxA = new Float32Array(N); syA = new Float32Array(N);
+    sizA = new Uint8Array(N);  depA = new Float32Array(N);
+    depU32 = new Uint32Array(depA.buffer);   // IEEE 位序 = 数值序（depth 恒为正）
+    order = new Uint32Array(N); tmpOrder = new Uint32Array(N);
+  }
+
+  /* ==================== 圆点绘制偏移表 ==================== */
+  let discOffsets = [];
+  function buildDiscOffsets() {
+    discOffsets = [];
+    discOffsets[1] = [[0, 0, 0], [1, 0, 1], [-1, 0, -1], [0, 1, W], [0, -1, -W]];  // 半径1 = 十字
+    for (let r = 2; r <= 8; r++) {
+      const offs = [];
+      for (let dy = -r; dy <= r; dy++)
+        for (let dx = -r; dx <= r; dx++)
+          if (dx * dx + dy * dy <= r * r) offs.push([dx, dy, dy * W + dx]);
+      discOffsets[r] = offs;
+    }
+  }
+
+  /* ==================== 前景 2D 大雪花 ==================== */
+  function respawn(f) {
+    const scale = H / 900;
+    f.x = rand(0, W);
+    f.y = rand(-80, -10);
+    f.r = rand(10, 16) * scale;
+    f.v = rand(30, 45) * scale;
+    const travel = H + 80 - f.y;
+    f.life = travel / f.v;
+    f.maxLife = f.life;
+  }
+  function initSnow() {
+    for (let i = 0; i < SNOW2D_POINTS; i++) {
+      flakes.push({ x: 0, y: 0, r: 10, v: 30, life: 1, maxLife: 1 });
+      respawn(flakes[i]);
+    }
+  }
+  function updateSnow(dt) {
+    for (let i = 0; i < flakes.length; i++) {
+      const f = flakes[i];
+      f.y += f.v * dt;
+      f.life -= dt;
+      if (f.life <= 0 || f.y > H + 50) respawn(f);
+    }
+  }
+  function drawSnow() {
+    const radii = [1.3, 1.0, 0.75, 0.55, 0.45];
+    const divs = [20, 12, 6, 3, 1];
+    for (let i = 0; i < flakes.length; i++) {
+      const f = flakes[i];
+      if (f.maxLife <= 0) continue;
+      const phase = f.life / f.maxLife;
+      let alpha = phase > 0.3 ? 255 : 255 * (phase / 0.3);
+      alpha = Math.max(0, Math.min(255, alpha));
+      for (let j = 0; j < 5; j++) {
+        const a = Math.floor(alpha / divs[j]);
+        if (a <= 0) continue;
+        ctx.globalAlpha = a / 255;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, Math.max(1, f.r * radii[j]), 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ==================== 文字 ==================== */
+  function drawText() {
+    const fs = Math.max(20, Math.min(Math.round(45 * (H / 900)), Math.round(W * 0.11)));
+    ctx.font = fs + 'px "Monotype Corsiva", "Snell Roundhand", "Brush Script MT", "Segoe Script", "Apple Chancery", cursive';
+    ctx.fillStyle = '#ffffff';
+    ctx.textBaseline = 'top';
+    if (H >= W) {
+      // 手机竖屏：文字居中放在树下方，整体更协调
+      ctx.textAlign = 'center';
+      const ty = Math.round(H * 0.86);
+      ctx.fillText('Merry Christmas', Math.round(W / 2), ty);
+      ctx.fillText('2026', Math.round(W / 2), ty + Math.round(fs * 1.35));
+    } else {
+      ctx.textAlign = 'left';
+      const tx = Math.round(40 * (W / 1600)), ty = Math.round(H / 3);
+      ctx.fillText('Merry Christmas', tx, ty);
+      ctx.fillText('2026', tx, ty + Math.round(fs * 1.35));
+    }
+  }
+
+  /* ==================== 基数排序（按深度从远到近绘制） ==================== */
+  function radixSort(orderArr, tmpArr, n) {
+    const cnt = new Uint32Array(256);
+    for (let pass = 0; pass < 4; pass++) {
+      const shift = pass << 3;
+      cnt.fill(0);
+      for (let i = 0; i < n; i++) cnt[(depU32[orderArr[i]] >>> shift) & 0xFF]++;
+      let acc = 0;
+      for (let i = 0; i < 256; i++) { const c = cnt[i]; cnt[i] = acc; acc += c; }
+      for (let i = 0; i < n; i++) {
+        const o = orderArr[i];
+        tmpArr[cnt[(depU32[o] >>> shift) & 0xFF]++] = o;
+      }
+      const t = orderArr; orderArr = tmpArr; tmpArr = t;
+    }
+    return orderArr;
+  }
+
+  /* ==================== 主渲染（等价于 tree.py 的 project_point + 主循环） ==================== */
+  function render() {
+    const cosA = Math.cos(angle), sinA = Math.sin(angle);
+    const cosP = Math.cos(PITCH), sinP = Math.sin(PITCH);
+    // 焦距：宽屏按高度取，窄屏（手机竖屏）按宽度缩放，保证整棵树完整可见不被裁切
+    const fBase = Math.min(H * 0.63, W * 0.858);
+    const cx0 = W * 0.5, cy0 = H * 0.5;
+    const sizeScale = H / 900;
+    let vis = 0;
+
+    // 3D -> 2D 投影（绕 Y 轴旋转 + 俯视）
+    for (let i = 0; i < N; i++) {
+      const x = pX[i], z = pZ[i], y = pY[i];
+      const xz = x * cosA - z * sinA;
+      const zz = x * sinA + z * cosA;
+      const yp = y * cosP - zz * sinP - CAM_HEIGHT;
+      const zp = y * sinP + zz * cosP + CAM_DIST;
+      if (zp <= 0.1) continue;
+      const f = fBase / zp;
+      const sx = cx0 + xz * f, sy = cy0 - yp * f;
+      if (sx < -8 || sx > W + 8 || sy < -8 || sy > H + 8) continue;
+      let s = Math.floor((3.6 - zp * 0.13) * sizeScale);
+      if (s < 1) s = 1; else if (s > 8) s = 8;
+      sxA[i] = sx; syA[i] = sy; sizA[i] = s; depA[i] = zp;
+      order[vis] = i; vis++;
+    }
+
+    // 清屏（纯黑背景）
+    buf32.fill(0xFF000000);
+
+    // 按深度从远到近直接写像素（画家算法，等价于 pygame 逐点画圆）
+    if (vis > 0) {
+      const sorted = radixSort(order, tmpOrder, vis);
+      for (let k = vis - 1; k >= 0; k--) {
+        const i = sorted[k];
+        const xx = sxA[i] | 0, yy = syA[i] | 0;
+        const r = sizA[i], col = colA[i];
+        const base = yy * W + xx;
+        const offs = discOffsets[r];
+        for (let m = 0; m < offs.length; m++) {
+          const o = offs[m];
+          const px = xx + o[0], py = yy + o[1];
+          if (px < 0 || px >= W || py < 0 || py >= H) continue;
+          buf32[base + o[2]] = col;
+        }
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    drawText();
+    drawSnow();
+  }
+
+  /* ==================== 自适应窗口 ==================== */
+  function setSize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const wCss = window.innerWidth, hCss = window.innerHeight;
+    const longSide = Math.max(wCss, hCss) * dpr;
+    const m = Math.max(longSide / 1920, 1);   // 单边上限 1920，整体等比缩放，保持纵横比不变形
+    W = Math.max(320, Math.round(wCss * dpr / m));
+    H = Math.max(240, Math.round(hCss * dpr / m));
+    canvas.width = W;
+    canvas.height = H;
+    imgData = ctx.createImageData(W, H);
+    buf32 = new Uint32Array(imgData.data.buffer);
+    buildDiscOffsets();
+    for (let i = 0; i < flakes.length; i++) respawn(flakes[i]);
+  }
+  window.addEventListener('resize', setSize);
+
+  /* ==================== 动画循环 ==================== */
+  let angle = 0;
+  let last = performance.now();
+  function loop(now) {
+    let dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.05) dt = 0.05;
+    if (dt > 0) {
+      updateSnow(dt);
+      angle += 0.27 * dt;   // 原版: 每帧 0.0045 @ 60fps
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  /* ==================== 启动 ==================== */
+  genTree();
+  genGround();
+  genStars();
+  genHeart();
+  packPoints();
+  setSize();
+  initSnow();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
