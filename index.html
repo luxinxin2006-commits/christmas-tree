@@ -18,7 +18,7 @@
  * 移植自 GitHub 项目 ZekangLi-Zico/Christmas-Tree 的 tree.py
  * 原项目: https://github.com/ZekangLi-Zico/Christmas-Tree
  * 本页面完全自包含：无任何外部资源引用、无网络请求、无埋点、无第三方脚本
- * 想修改左下角文字: 在本文件中搜索 "Merry Christmas" 和 "2026" 两行 fillText 即可
+ * 想修改左下角文字: 在本文件中搜索 "Merry Christmas"、"2026"、"FYT" 三行 fillText 即可
  * ================================================================= */
 (function () {
   'use strict';
@@ -233,14 +233,16 @@
     if (H >= W) {
       // 手机竖屏：文字居中放在树下方，整体更协调
       ctx.textAlign = 'center';
-      const ty = Math.round(H * 0.86);
+      const ty = Math.round(H * 0.79);
       ctx.fillText('Merry Christmas', Math.round(W / 2), ty);
       ctx.fillText('2026', Math.round(W / 2), ty + Math.round(fs * 1.35));
+      ctx.fillText('FYT', Math.round(W / 2), ty + Math.round(fs * 2.7));
     } else {
       ctx.textAlign = 'left';
       const tx = Math.round(40 * (W / 1600)), ty = Math.round(H / 3);
       ctx.fillText('Merry Christmas', tx, ty);
       ctx.fillText('2026', tx, ty + Math.round(fs * 1.35));
+      ctx.fillText('FYT', tx, ty + Math.round(fs * 2.7));
     }
   }
 
@@ -335,7 +337,9 @@
   /* ==================== 动画循环 ==================== */
   let angle = 0;
   let last = performance.now();
-  function loop(now) {
+  let lastTick = 0;
+  function tick(now) {
+    lastTick = now;
     let dt = (now - last) / 1000;
     last = now;
     if (dt > 0.05) dt = 0.05;
@@ -344,6 +348,9 @@
       angle += 0.27 * dt;   // 原版: 每帧 0.0045 @ 60fps
     }
     render();
+  }
+  function loop(now) {
+    tick(now);
     requestAnimationFrame(loop);
   }
 
@@ -355,7 +362,13 @@
   packPoints();
   setSize();
   initSnow();
-  requestAnimationFrame(loop);
+  render();                       // 立即绘制第一帧，任何情况下都不黑屏
+  requestAnimationFrame(loop);    // 常规环境按屏幕刷新率驱动
+  // 兜底：个别环境会节流 rAF（窗口被遮挡/最小化），此时用定时器保底驱动动画
+  setInterval(function () {
+    const now = performance.now();
+    if (now - lastTick >= 33) tick(now);
+  }, 33);
 })();
 </script>
 </body>
