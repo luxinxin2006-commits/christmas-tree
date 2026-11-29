@@ -268,8 +268,8 @@
   function render() {
     const cosA = Math.cos(angle), sinA = Math.sin(angle);
     const cosP = Math.cos(PITCH), sinP = Math.sin(PITCH);
-    // 焦距：宽屏按高度取，窄屏（手机竖屏）按宽度缩放，保证整棵树完整可见不被裁切
-    const fBase = Math.min(H * 0.63, W * 0.858);
+    // 焦距：宽屏按高度取；窄屏（手机竖屏）按宽度缩放并留出边距，树约占屏宽 83%，文字不与树底挤在一起
+    const fBase = Math.min(H * 0.63, W * 0.70);
     const cx0 = W * 0.5, cy0 = H * 0.5;
     const sizeScale = H / 900;
     let vis = 0;
